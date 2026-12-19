@@ -10,7 +10,7 @@ type StandbyRouteId = Exclude<RouteId, 'login' | 'dashboard'>;
 
 const STANDBY_META: Record<StandbyRouteId, { title: string; subtitle: string }> = {
   office: { title: 'Kancelář', subtitle: 'Pracovní modul' },
-  messages: { title: 'Zprávy & Dokumenty', subtitle: 'Firemní komunikace' },
+  messages: { title: 'Korespondence', subtitle: 'Firemní zprávy a dokumenty' },
   departments: { title: 'Oddělení', subtitle: 'Struktura týmů' },
   admin: { title: 'Vedení / Správa', subtitle: 'Správa ranků a oprávnění' },
   account: { title: 'Účet', subtitle: 'Osobní údaje a profil' },
