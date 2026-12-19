@@ -6,7 +6,9 @@ import { LoginScreen } from '../features/auth/LoginScreen';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
 import { ModuleStandby } from '../design-system/components/ModuleStandby';
 
-const STANDBY_META: Record<Exclude<RouteId, 'login' | 'dashboard'>, { title: string; subtitle: string }> = {
+type StandbyRouteId = Exclude<RouteId, 'login' | 'dashboard'>;
+
+const STANDBY_META: Record<StandbyRouteId, { title: string; subtitle: string }> = {
   office: { title: 'Kancelář', subtitle: 'Pracovní modul' },
   messages: { title: 'Zprávy & Dokumenty', subtitle: 'Firemní komunikace' },
   departments: { title: 'Oddělení', subtitle: 'Struktura týmů' },
@@ -22,19 +24,18 @@ function AppContent() {
   const { isAuthenticated } = useAuth();
   const [route, setRoute] = useState<RouteId>('dashboard');
 
-  if (!isAuthenticated) {
+  if (!isAuthenticated || route === 'login') {
     return <LoginScreen />;
   }
 
+  const standby = STANDBY_META[route as StandbyRouteId];
+
   return (
     <AppShell activeRoute={route} onNavigate={setRoute}>
-      {route === 'dashboard' ? (
+      {route === 'dashboard' || !standby ? (
         <DashboardPage onOpenOffice={setRoute} />
       ) : (
-        <ModuleStandby
-          title={STANDBY_META[route].title}
-          subtitle={STANDBY_META[route].subtitle}
-        />
+        <ModuleStandby title={standby.title} subtitle={standby.subtitle} />
       )}
     </AppShell>
   );
