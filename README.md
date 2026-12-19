@@ -3,7 +3,7 @@
 Interní PWA aplikace pro správu firmy (mobil, tablet, notebook).
 
 ## Rychlý start
-```bash
+```bash j
 cp .env.example .env
 npm install
 npm run dev
