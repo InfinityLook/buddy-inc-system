@@ -1,0 +1,33 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --surface-bg: #0F1117;
+  --surface-card: rgba(26, 29, 39, 0.78);
+  --surface-border: rgba(255, 255, 255, 0.09);
+  --accent-primary: #4F46E5;
+  --accent-cyan: #22D3EE;
+}
+
+html, body, #root {
+  min-height: 100%;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.noise-overlay {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 0);
+  background-size: 20px 20px;
+}
+
+@keyframes shimmerSweep {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(200%); }
+}
+
+.shimmer-bar {
+  animation: shimmerSweep 2.6s ease-in-out infinite;
+}
