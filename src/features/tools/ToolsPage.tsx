@@ -1,35 +1,22 @@
 import { useState } from 'react';
-import { ArrowLeft, Code2, FolderGit2, Sparkles, Wrench } from 'lucide-react';
+import { ArrowLeft, Code2, FolderGit2, Landmark, Sparkles, Wrench } from 'lucide-react';
+import { useAuth } from '../../core/auth/AuthContext';
 import { SpotlightCard } from '../../design-system/surfaces/SpotlightCard';
 import { CodeEditorTool } from './editor/CodeEditorTool';
+import { FinanceTool } from './finance/FinanceTool';
+import { canAccessFinanceModule, resolveFinanceRole } from './finance/financeTypes';
 
-type ToolId = 'menu' | 'code-editor';
-
-interface ToolDefinition {
-  id: Exclude<ToolId, 'menu'>;
-  title: string;
-  description: string;
-  badge: string;
-  icon: typeof Code2;
-}
+type ToolId = 'menu' | 'code-editor' | 'finance';
 
 interface ToolsPageProps {
   onBackToOffice?: () => void;
 }
 
-const TOOLS: ToolDefinition[] = [
-  {
-    id: 'code-editor',
-    title: 'Editor kódu',
-    description:
-      'CodeMirror 6, živý náhled, lokální snapshoty, Command Palette, AI patch panel a GitHub PAT commit.',
-    badge: 'PWA IDE',
-    icon: Code2
-  }
-];
-
 export function ToolsPage({ onBackToOffice }: ToolsPageProps) {
+  const { user } = useAuth();
   const [activeTool, setActiveTool] = useState<ToolId>('menu');
+  const financeRole = resolveFinanceRole(user.rankId, user.department);
+  const canSeeFinance = canAccessFinanceModule(financeRole);
 
   if (activeTool === 'code-editor') {
     return (
@@ -59,11 +46,66 @@ export function ToolsPage({ onBackToOffice }: ToolsPageProps) {
             )}
           </div>
         </div>
-
         <CodeEditorTool />
       </div>
     );
   }
+
+  if (activeTool === 'finance') {
+    return (
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-[#0F1117]/80 px-4 py-2.5">
+          <div className="flex items-center gap-2 text-sm font-semibold text-white">
+            <Landmark className="h-4 w-4 text-emerald-300" />
+            <span>Ekonomika firmy</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTool('menu')}
+              className="rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-white/10"
+            >
+              Zpět na menu nástrojů
+            </button>
+            {onBackToOffice && (
+              <button
+                type="button"
+                onClick={onBackToOffice}
+                className="flex items-center gap-1.5 rounded-xl border border-cyan-400/30 bg-cyan-500/15 px-3 py-1.5 text-xs font-medium text-cyan-200 transition hover:bg-cyan-500/25"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Kancelář
+              </button>
+            )}
+          </div>
+        </div>
+        <FinanceTool />
+      </div>
+    );
+  }
+
+  const tools = [
+    {
+      id: 'code-editor' as const,
+      title: 'Editor kódu',
+      description:
+        'CodeMirror 6, živý náhled, lokální snapshoty, Command Palette, AI patch panel a GitHub PAT commit.',
+      badge: 'PWA IDE',
+      icon: Code2
+    },
+    ...(canSeeFinance
+      ? [
+          {
+            id: 'finance' as const,
+            title: 'Ekonomika firmy',
+            description:
+              'Rozpočty projektů, alokace na zaměstnance, vícestupňové schvalování, DPH bilance, audit log a export.',
+            badge: 'RBAC',
+            icon: Landmark
+          }
+        ]
+      : [])
+  ];
 
   return (
     <div className="space-y-4">
@@ -81,21 +123,11 @@ export function ToolsPage({ onBackToOffice }: ToolsPageProps) {
             <Sparkles className="h-3.5 w-3.5 text-cyan-300" />
             AI asistent
           </span>
-          {onBackToOffice && (
-            <button
-              type="button"
-              onClick={onBackToOffice}
-              className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-white/10"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Zpět do kanceláře
-            </button>
-          )}
         </div>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {TOOLS.map((tool) => {
+        {tools.map((tool) => {
           const Icon = tool.icon;
           return (
             <button
@@ -115,13 +147,9 @@ export function ToolsPage({ onBackToOffice }: ToolsPageProps) {
                     </span>
                   </div>
                   <div className="text-sm font-semibold text-white">{tool.title}</div>
-                  <p className="text-xs leading-relaxed text-slate-400">
-                    {tool.description}
-                  </p>
+                  <p className="text-xs leading-relaxed text-slate-400">{tool.description}</p>
                 </div>
-                <div className="text-xs font-medium text-cyan-300">
-                  Otevřít nástroj →
-                </div>
+                <div className="text-xs font-medium text-cyan-300">Otevřít nástroj →</div>
               </SpotlightCard>
             </button>
           );
