@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  Branch,
   CheckCircle2,
   FolderGit2,
+  GitBranch,
   GitCommitHorizontal,
   KeyRound,
   RefreshCw,
@@ -266,7 +266,7 @@ export function GitHubDrawer({
           </select>
 
           <div className="flex items-center gap-1.5">
-            <Branch className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            <GitBranch className="h-3.5 w-3.5 shrink-0 text-slate-400" />
             <select
               value={selectedBranch}
               onChange={(e) => {
