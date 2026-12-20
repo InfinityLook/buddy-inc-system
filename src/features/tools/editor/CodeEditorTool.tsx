@@ -2,16 +2,19 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
+  Command,
   Copy,
   Download,
   Eye,
   EyeOff,
   FileCode2,
   FilePlus2,
+  History,
   Lock,
   Pencil,
   RotateCcw,
   Save,
+  Sparkles,
   Trash2,
   Upload,
   X
@@ -19,6 +22,8 @@ import {
 import { canAccessAdminPanel } from '../../../config/ranks';
 import { useAuth } from '../../../core/auth/AuthContext';
 import { SpotlightCard } from '../../../design-system/surfaces/SpotlightCard';
+import { GitHubDrawer } from '../github/GitHubDrawer';
+import { GitHubFileContent } from '../github/githubClient';
 import {
   CodeFile,
   detectLanguage,
@@ -28,8 +33,11 @@ import {
   saveSharedTemplates,
   saveUserCodeFiles
 } from '../toolsStorage';
+import { AiPatchPanel } from './AiPatchPanel';
 import { CodeMirrorHost } from './CodeMirrorHost';
+import { CommandPalette, PaletteCommand } from './CommandPalette';
 import { PreviewPane } from './PreviewPane';
+import { addSnapshot, FileSnapshot, loadSnapshots } from './snapshots';
 
 type MobileTab = 'files' | 'code' | 'preview';
 type Scope = 'user' | 'template';
@@ -54,8 +62,10 @@ export function CodeEditorTool() {
   const [activeId, setActiveId] = useState<string>(() => userFiles[0]?.id ?? '');
   const [activeScope, setActiveScope] = useState<Scope>('user');
 
-  // Neuložené koncepty podle klíče `${scope}:${id}`
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+
+  const [explorerSource, setExplorerSource] = useState<'local' | 'github'>('local');
+  const [githubActivePath, setGithubActivePath] = useState<string | undefined>(undefined);
 
   const [newFileName, setNewFileName] = useState('');
   const [createAsTemplate, setCreateAsTemplate] = useState(false);
@@ -63,6 +73,11 @@ export function CodeEditorTool() {
   const [editingNameValue, setEditingNameValue] = useState('');
 
   const [showPreview, setShowPreview] = useState(true);
+  const [showAi, setShowAi] = useState(false);
+  const [showSnapshots, setShowSnapshots] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [snapshots, setSnapshots] = useState<FileSnapshot[]>(() => loadSnapshots(user.id));
+
   const [mobileTab, setMobileTab] = useState<MobileTab>('code');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -81,12 +96,25 @@ export function CodeEditorTool() {
     const loadedTpl = loadSharedTemplates();
     setUserFiles(loadedUser);
     setTemplates(loadedTpl);
+    setSnapshots(loadSnapshots(user.id));
     setDrafts({});
+    setGithubActivePath(undefined);
     setActiveScope('user');
     setActiveId(loadedUser[0]?.id ?? '');
     setOpenTabs(loadedUser[0] ? [{ id: loadedUser[0].id, scope: 'user' }] : []);
     setStatusMessage(null);
   }, [user.id, user.fullName]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const getFile = (id: string, scope: Scope): CodeFile | undefined => {
     const list = scope === 'template' ? templates : userFiles;
@@ -191,6 +219,14 @@ export function CodeEditorTool() {
       setUserFiles(next);
       saveUserCodeFiles(user.id, next);
     }
+    const nextSnaps = addSnapshot(
+      user.id,
+      activeKey,
+      activeFile.name,
+      currentContent,
+      'Uloženo'
+    );
+    setSnapshots(nextSnaps);
     setDrafts((prev) => {
       const copy = { ...prev };
       delete copy[`${activeScope}:${activeFile.id}`];
@@ -378,6 +414,28 @@ export function CodeEditorTool() {
 
   const previewSupported = activeFile?.language === 'html' || activeFile?.language === 'md';
 
+  const fileSnapshots = useMemo(
+    () => snapshots.filter((s) => s.fileKey === activeKey),
+    [snapshots, activeKey]
+  );
+
+  const paletteCommands = useMemo<PaletteCommand[]>(
+    () => [
+      { id: 'save', label: 'Uložit aktivní soubor', group: 'Akce', shortcut: 'Ctrl+S', run: handleSave },
+      { id: 'ai', label: 'Otevřít / zavřít AI asistenta', group: 'Akce', run: () => setShowAi((a) => !a) },
+      { id: 'history', label: 'Zobrazit historii verzí (snapshoty)', group: 'Akce', run: () => setShowSnapshots((s) => !s) },
+      { id: 'src-local', label: 'Přepnout Explorer na Lokální soubory', group: 'Zdroj', run: () => setExplorerSource('local') },
+      { id: 'src-gh', label: 'Přepnout Explorer na GitHub (PAT)', group: 'Zdroj', run: () => setExplorerSource('github') },
+      ...userFiles.map((f): PaletteCommand => ({
+        id: `open-${f.id}`,
+        label: `Otevřít ${f.name}`,
+        group: 'Soubory',
+        run: () => openFile(f, 'user')
+      }))
+    ],
+    [userFiles, activeFile, currentContent]
+  );
+
   return (
     <div className="space-y-3">
       {/* Mobilní přepínač Soubory | Kód | Náhled */}
@@ -424,179 +482,227 @@ export function CodeEditorTool() {
             mobileTab === 'files' ? 'block' : 'hidden lg:block'
           }`}
         >
-          <form onSubmit={handleCreate} className="space-y-2">
-            <div className="flex gap-1.5">
-              <input
-                type="text"
-                value={newFileName}
-                onChange={(e) => setNewFileName(e.target.value)}
-                placeholder="novy.html / app.ts"
-                className="min-w-0 flex-1 rounded-xl border border-white/10 bg-[#0F1117]/80 px-2.5 py-2 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-cyan-400"
-              />
-              <button
-                type="submit"
-                title="Vytvořit soubor"
-                className="flex items-center justify-center rounded-xl bg-cyan-500/20 px-2.5 text-cyan-200 transition hover:bg-cyan-500/30"
-              >
-                <FilePlus2 className="h-4 w-4" />
-              </button>
-            </div>
-            {isAdmin && (
-              <label className="flex items-center gap-2 text-[11px] text-slate-400">
-                <input
-                  type="checkbox"
-                  checked={createAsTemplate}
-                  onChange={(e) => setCreateAsTemplate(e.target.checked)}
-                  className="rounded border-white/20 bg-[#0F1117]"
-                />
-                Vytvořit jako firemní šablonu
-              </label>
-            )}
-          </form>
+          <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#0A0D14] p-1">
+            <button
+              type="button"
+              onClick={() => setExplorerSource('local')}
+              className={`rounded-lg py-1.5 text-[11px] font-semibold transition ${
+                explorerSource === 'local' ? 'bg-cyan-500/20 text-white' : 'text-slate-400'
+              }`}
+            >
+              Lokální
+            </button>
+            <button
+              type="button"
+              onClick={() => setExplorerSource('github')}
+              className={`rounded-lg py-1.5 text-[11px] font-semibold transition ${
+                explorerSource === 'github' ? 'bg-cyan-500/20 text-white' : 'text-slate-400'
+              }`}
+            >
+              GitHub
+            </button>
+          </div>
 
-          {/* Moje soubory */}
-          <div>
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Moje soubory
-              </span>
-              <div className="flex items-center gap-1">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  className="hidden"
-                  onChange={handleImportFile}
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  title="Importovat ze zařízení"
-                  className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
-                >
-                  <Upload className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleResetUserDefaults}
-                  title="Obnovit výchozí"
-                  className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-            <div className="space-y-1.5">
-              {userFiles.map((file) => {
-                const active = activeScope === 'user' && file.id === activeFile?.id;
-                const dirty = isDirty(file.id, 'user');
-                return (
-                  <div
-                    key={file.id}
-                    className={`flex items-center justify-between gap-1.5 rounded-xl border px-2.5 py-2 text-xs transition ${
-                      active
-                        ? 'border-cyan-400/50 bg-cyan-500/15 text-white'
-                        : 'border-white/10 bg-[#0F1117]/60 text-slate-300 hover:border-white/20'
-                    }`}
+          {explorerSource === 'github' ? (
+            <GitHubDrawer
+              currentFilePath={githubActivePath ?? activeFile?.name}
+              currentContent={currentContent}
+              onFileLoaded={(file: GitHubFileContent) => {
+                const id = `gh-${file.path}`;
+                const ghFile: CodeFile = {
+                  id,
+                  name: file.path.split('/').pop() ?? file.path,
+                  language: detectLanguage(file.path),
+                  content: file.content,
+                  updatedAt: new Date().toISOString()
+                };
+                setGithubActivePath(file.path);
+                setUserFiles((prev) => [ghFile, ...prev.filter((f) => f.id !== id)]);
+                openFile(ghFile, 'user');
+              }}
+              onCommitted={(msg, sha) =>
+                notify(`GitHub commit OK (${sha.slice(0, 7)}): ${msg}`)
+              }
+            />
+          ) : (
+            <>
+              <form onSubmit={handleCreate} className="space-y-2">
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={newFileName}
+                    onChange={(e) => setNewFileName(e.target.value)}
+                    placeholder="novy.html / app.ts"
+                    className="min-w-0 flex-1 rounded-xl border border-white/10 bg-[#0F1117]/80 px-2.5 py-2 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-cyan-400"
+                  />
+                  <button
+                    type="submit"
+                    title="Vytvořit soubor"
+                    className="flex items-center justify-center rounded-xl bg-cyan-500/20 px-2.5 text-cyan-200 transition hover:bg-cyan-500/30"
                   >
-                    {editingNameId === file.id ? (
-                      <input
-                        autoFocus
-                        value={editingNameValue}
-                        onChange={(e) => setEditingNameValue(e.target.value)}
-                        onBlur={() => commitRename(file, 'user')}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') commitRename(file, 'user');
-                          if (e.key === 'Escape') setEditingNameId(null);
-                        }}
-                        className="min-w-0 flex-1 rounded bg-[#0A0D14] px-1.5 py-0.5 font-mono text-xs text-white outline-none ring-1 ring-cyan-400"
-                      />
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => openFile(file, 'user')}
-                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    <FilePlus2 className="h-4 w-4" />
+                  </button>
+                </div>
+                {isAdmin && (
+                  <label className="flex items-center gap-2 text-[11px] text-slate-400">
+                    <input
+                      type="checkbox"
+                      checked={createAsTemplate}
+                      onChange={(e) => setCreateAsTemplate(e.target.checked)}
+                      className="rounded border-white/20 bg-[#0F1117]"
+                    />
+                    Vytvořit jako firemní šablonu
+                  </label>
+                )}
+              </form>
+
+              {/* Moje soubory */}
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    Moje soubory
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      className="hidden"
+                      onChange={handleImportFile}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      title="Importovat ze zařízení"
+                      className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResetUserDefaults}
+                      title="Obnovit výchozí"
+                      className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  {userFiles.map((file) => {
+                    const active = activeScope === 'user' && file.id === activeFile?.id;
+                    const dirty = isDirty(file.id, 'user');
+                    return (
+                      <div
+                        key={file.id}
+                        className={`flex items-center justify-between gap-1.5 rounded-xl border px-2.5 py-2 text-xs transition ${
+                          active
+                            ? 'border-cyan-400/50 bg-cyan-500/15 text-white'
+                            : 'border-white/10 bg-[#0F1117]/60 text-slate-300 hover:border-white/20'
+                        }`}
                       >
-                        <FileCode2 className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
-                        <span className="truncate font-mono">{file.name}</span>
-                        {dirty && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-300" />}
-                      </button>
-                    )}
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => startRename(file)}
-                        title="Přejmenovat"
-                        className="text-slate-500 hover:text-cyan-300"
+                        {editingNameId === file.id ? (
+                          <input
+                            autoFocus
+                            value={editingNameValue}
+                            onChange={(e) => setEditingNameValue(e.target.value)}
+                            onBlur={() => commitRename(file, 'user')}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') commitRename(file, 'user');
+                              if (e.key === 'Escape') setEditingNameId(null);
+                            }}
+                            className="min-w-0 flex-1 rounded bg-[#0A0D14] px-1.5 py-0.5 font-mono text-xs text-white outline-none ring-1 ring-cyan-400"
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openFile(file, 'user')}
+                            className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                          >
+                            <FileCode2 className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
+                            <span className="truncate font-mono">{file.name}</span>
+                            {dirty && (
+                              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-300" />
+                            )}
+                          </button>
+                        )}
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => startRename(file)}
+                            title="Přejmenovat"
+                            className="text-slate-500 hover:text-cyan-300"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
+                          {userFiles.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(file.id, 'user')}
+                              aria-label={`Smazat ${file.name}`}
+                              className="text-slate-500 hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Firemní šablony */}
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    Firemní šablony
+                  </span>
+                  {!isAdmin && <Lock className="h-3 w-3 text-slate-500" />}
+                </div>
+                <div className="space-y-1.5">
+                  {templates.map((tpl) => {
+                    const active = activeScope === 'template' && tpl.id === activeFile?.id;
+                    return (
+                      <div
+                        key={tpl.id}
+                        className={`flex items-center justify-between gap-1.5 rounded-xl border px-2.5 py-2 text-xs transition ${
+                          active
+                            ? 'border-indigo-400/50 bg-indigo-500/15 text-white'
+                            : 'border-white/10 bg-[#0F1117]/60 text-slate-300 hover:border-white/20'
+                        }`}
                       >
-                        <Pencil className="h-3 w-3" />
-                      </button>
-                      {userFiles.length > 1 && (
                         <button
                           type="button"
-                          onClick={() => handleDelete(file.id, 'user')}
-                          aria-label={`Smazat ${file.name}`}
-                          className="text-slate-500 hover:text-rose-400"
+                          onClick={() => openFile(tpl, 'template')}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <FileCode2 className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
+                          <span className="truncate font-mono">{tpl.name}</span>
                         </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Firemní šablony */}
-          <div>
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Firemní šablony
-              </span>
-              {!isAdmin && <Lock className="h-3 w-3 text-slate-500" />}
-            </div>
-            <div className="space-y-1.5">
-              {templates.map((tpl) => {
-                const active = activeScope === 'template' && tpl.id === activeFile?.id;
-                return (
-                  <div
-                    key={tpl.id}
-                    className={`flex items-center justify-between gap-1.5 rounded-xl border px-2.5 py-2 text-xs transition ${
-                      active
-                        ? 'border-indigo-400/50 bg-indigo-500/15 text-white'
-                        : 'border-white/10 bg-[#0F1117]/60 text-slate-300 hover:border-white/20'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => openFile(tpl, 'template')}
-                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                    >
-                      <FileCode2 className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
-                      <span className="truncate font-mono">{tpl.name}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDuplicateTemplate(tpl)}
-                      title="Duplikovat do mých souborů"
-                      className="text-[10px] font-medium text-indigo-300 hover:text-indigo-200"
-                    >
-                      Kopie
-                    </button>
-                    {isAdmin && templates.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(tpl.id, 'template')}
-                        className="text-slate-500 hover:text-rose-400"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDuplicateTemplate(tpl)}
+                          title="Duplikovat do mých souborů"
+                          className="text-[10px] font-medium text-indigo-300 hover:text-indigo-200"
+                        >
+                          Kopie
+                        </button>
+                        {isAdmin && templates.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(tpl.id, 'template')}
+                            className="text-slate-500 hover:text-rose-400"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          )}
         </SpotlightCard>
 
         {/* Editor + Záložky */}
@@ -615,7 +721,7 @@ export function CodeEditorTool() {
               return (
                 <div
                   key={`${tab.scope}:${tab.id}`}
-                  className={`flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-mono transition ${
+                  className={`flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-xs transition ${
                     selected
                       ? 'border-cyan-400/50 bg-cyan-500/15 text-white'
                       : 'border-white/10 bg-[#0F1117]/70 text-slate-400 hover:text-slate-200'
@@ -658,6 +764,30 @@ export function CodeEditorTool() {
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(true)}
+                className="flex items-center gap-1 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-white/10"
+              >
+                <Command className="h-3.5 w-3.5 text-cyan-300" />
+                Příkazy
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSnapshots((s) => !s)}
+                className="flex items-center gap-1 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-white/10"
+              >
+                <History className="h-3.5 w-3.5 text-amber-300" />
+                Historie
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAi((a) => !a)}
+                className="flex items-center gap-1 rounded-xl border border-indigo-400/30 bg-indigo-500/15 px-2.5 py-1.5 text-xs text-indigo-100 hover:bg-indigo-500/25"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-cyan-300" />
+                AI
+              </button>
               {activeFile?.language === 'json' && !isReadOnly && (
                 <button
                   type="button"
@@ -673,7 +803,11 @@ export function CodeEditorTool() {
                 onClick={handleCopy}
                 className="flex items-center gap-1 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-white/10"
               >
-                {copied ? <Check className="h-3.5 w-3.5 text-emerald-300" /> : <Copy className="h-3.5 w-3.5" />}
+                {copied ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-300" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
                 {copied ? 'Hotovo' : 'Kopírovat'}
               </button>
               <button
@@ -690,7 +824,11 @@ export function CodeEditorTool() {
                   onClick={() => setShowPreview((p) => !p)}
                   className="hidden items-center gap-1 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-white/10 lg:flex"
                 >
-                  {showPreview ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  {showPreview ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
                   Náhled
                 </button>
               )}
@@ -728,13 +866,64 @@ export function CodeEditorTool() {
             )}
           </div>
 
+          {showAi && activeFile && (
+            <div className="mt-3">
+              <AiPatchPanel
+                fileName={activeFile.name}
+                content={currentContent}
+                rankLabel={user.rankId}
+                onApply={(next) => {
+                  handleContentChange(next);
+                  setShowAi(false);
+                  notify('AI návrh vložen (zkontroluj a ulož).');
+                }}
+                onClose={() => setShowAi(false)}
+              />
+            </div>
+          )}
+
+          {showSnapshots && activeFile && (
+            <div className="mt-3 space-y-1.5 rounded-xl border border-white/10 bg-[#0D1019] p-3 text-xs">
+              <div className="font-semibold text-slate-200">
+                Lokální historie ({activeFile.name})
+              </div>
+              {fileSnapshots.length === 0 ? (
+                <div className="text-[11px] text-slate-500">
+                  Zatím žádné uložené snapshoty.
+                </div>
+              ) : (
+                fileSnapshots.map((snap) => (
+                  <div
+                    key={snap.id}
+                    className="flex items-center justify-between rounded-lg border border-white/10 bg-[#0A0D14] px-2.5 py-1.5"
+                  >
+                    <span className="text-[11px] text-slate-300">
+                      {new Date(snap.savedAt).toLocaleString('cs-CZ')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleContentChange(snap.content);
+                        notify('Snapshot obnoven do konceptu.');
+                      }}
+                      className="text-[11px] font-medium text-cyan-300 hover:underline"
+                    >
+                      Obnovit
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
           <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
             <span>
-              Řádek {editorStats.cursorLine}, Sloupec {editorStats.cursorCol} · {editorStats.lines} řádků ·{' '}
-              {editorStats.chars} znaků · Ctrl/Cmd + S
+              Řádek {editorStats.cursorLine}, Sloupec {editorStats.cursorCol} ·{' '}
+              {editorStats.lines} řádků · {editorStats.chars} znaků · Ctrl/Cmd + S · Ctrl/Cmd + K
             </span>
             <span className="text-cyan-300">
-              {statusMessage ?? (activeScope === 'template' ? 'Sdílená šablona' : 'Osobní soubor')}
+              {statusMessage ??
+                (activeScope === 'template' ? 'Sdílená šablona' : 'Osobní soubor')}
             </span>
           </div>
         </SpotlightCard>
@@ -758,6 +947,12 @@ export function CodeEditorTool() {
           </div>
         )}
       </div>
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        commands={paletteCommands}
+      />
     </div>
   );
 }
