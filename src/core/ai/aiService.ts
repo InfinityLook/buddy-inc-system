@@ -110,13 +110,21 @@ export async function askBuddyAi(
     : `Jsi interní AI asistent aplikace Buddy Inc System. Mluvíš česky, stručně, věcně a bez formátování navíc (odpověď se čte i nahlas). Uživatel je ${user.fullName}, oddělení ${user.department}, řadový rank ${rankId}. Nesmíš mu nabízet ani popisovat administrativní zásahy do ranků nebo cizích účtů – můžeš mu pomáhat s poznámkami a odesláním korespondence Vedení.`;
 
   try {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      model
-    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const isBearerKey = apiKey.startsWith('AQ.');
+    const endpoint = isBearerKey
+      ? `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
+      : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json'
+    };
+    if (isBearerKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
 
     const response = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         systemInstruction: {
           parts: [{ text: systemInstruction }]
