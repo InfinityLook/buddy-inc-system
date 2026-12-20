@@ -98,7 +98,15 @@ export function OfficePage() {
 
         {state.lastFocus === 'tools' ? (
           <div className="my-3 rounded-xl border border-white/10 bg-[#0A0D14]/85 p-3 sm:p-4">
-            <ToolsPage />
+            <ToolsPage
+              onBackToOffice={() =>
+                setState((prev) => ({
+                  ...prev,
+                  lastFocus: 'screen',
+                  screenTitle: 'Pracovní obrazovka'
+                }))
+              }
+            />
           </div>
         ) : (
           <div className="my-4 rounded-xl border border-dashed border-white/15 bg-[#0A0D14]/70 p-4 text-center">
