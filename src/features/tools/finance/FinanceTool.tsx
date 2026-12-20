@@ -33,6 +33,7 @@ import {
   getNextApprovalStatus,
   validateEntry
 } from './financeEngine';
+import { commitFinanceSnapshotToGitHub } from './financeGithubSync';
 import {
   buildEntriesCsvWithBom,
   loadFinanceSnapshot,
@@ -143,6 +144,13 @@ export function FinanceTool() {
   const [openIncreaseProjectId, setOpenIncreaseProjectId] = useState<string | null>(null);
   const [increaseAmount, setIncreaseAmount] = useState('');
   const [increaseReason, setIncreaseReason] = useState('');
+
+  // GitHub commit snapshotu (token jen v paměti komponenty)
+  const [ghOwner, setGhOwner] = useState('infinitylook');
+  const [ghRepo, setGhRepo] = useState('buddy-inc-system');
+  const [ghBranch, setGhBranch] = useState('finance-snapshots');
+  const [ghToken, setGhToken] = useState('');
+  const [ghCommitting, setGhCommitting] = useState(false);
 
   useEffect(() => {
     saveFinanceSnapshot(snapshot);
@@ -625,6 +633,57 @@ export function FinanceTool() {
       });
     } finally {
       e.target.value = '';
+    }
+  };
+
+  const canCommitFinanceSnapshot = role === 'accounting' || role === 'executive';
+
+  const handleCommitSnapshotToGitHub = async () => {
+    if (!canCommitFinanceSnapshot) {
+      setNotice({
+        type: 'err',
+        text: 'Commit snapshotů na GitHub má povolený jen účetní nebo vedení.'
+      });
+      return;
+    }
+
+    setGhCommitting(true);
+    setNotice(null);
+    try {
+      const result = await commitFinanceSnapshotToGitHub(
+        snapshot,
+        {
+          owner: ghOwner,
+          repo: ghRepo,
+          branch: ghBranch,
+          pathPrefix: 'snapshots',
+          token: ghToken
+        },
+        user.fullName
+      );
+
+      setSnapshot((prev) => ({
+        ...prev,
+        auditLog: pushAudit(
+          prev,
+          'import_snapshot',
+          'snapshot',
+          result.path,
+          `GitHub commit ${result.path}${result.commitSha ? ` (${result.commitSha.slice(0, 7)})` : ''}`
+        )
+      }));
+
+      setNotice({
+        type: 'ok',
+        text: `Snapshot uložen na GitHub: ${result.path}${result.commitSha ? ` · commit ${result.commitSha.slice(0, 7)}` : ''}.`
+      });
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Commit na GitHub se nezdařil.'
+      });
+    } finally {
+      setGhCommitting(false);
     }
   };
 
@@ -1419,6 +1478,58 @@ export function FinanceTool() {
                   className="hidden"
                 />
               </label>
+            </div>
+          </SpotlightCard>
+
+          <SpotlightCard className="space-y-3 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-white">Přímý commit snapshotu na GitHub</div>
+              <span className="text-[11px] text-slate-400">
+                Token zůstává jen v paměti (necommitne se do JSONu)
+              </span>
+            </div>
+
+            <div className="grid gap-2 sm:grid-cols-4">
+              <input
+                type="text"
+                value={ghOwner}
+                onChange={(e) => setGhOwner(e.target.value)}
+                placeholder="Owner"
+                className="rounded-xl border border-white/10 bg-[#0A0D14] px-3 py-1.5 text-xs text-white outline-none"
+              />
+              <input
+                type="text"
+                value={ghRepo}
+                onChange={(e) => setGhRepo(e.target.value)}
+                placeholder="Repo"
+                className="rounded-xl border border-white/10 bg-[#0A0D14] px-3 py-1.5 text-xs text-white outline-none"
+              />
+              <input
+                type="text"
+                value={ghBranch}
+                onChange={(e) => setGhBranch(e.target.value)}
+                placeholder="Větev (např. finance-snapshots)"
+                className="rounded-xl border border-white/10 bg-[#0A0D14] px-3 py-1.5 text-xs text-white outline-none"
+              />
+              <input
+                type="password"
+                value={ghToken}
+                onChange={(e) => setGhToken(e.target.value)}
+                placeholder="GitHub PAT (contents:write)"
+                className="rounded-xl border border-white/10 bg-[#0A0D14] px-3 py-1.5 text-xs text-white outline-none"
+              />
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={ghCommitting || !canCommitFinanceSnapshot || !ghToken.trim()}
+                onClick={handleCommitSnapshotToGitHub}
+                className="flex items-center gap-1.5 rounded-xl border border-emerald-400/30 bg-emerald-500/20 px-3.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                {ghCommitting ? 'Odesílám commit...' : 'Commit JSON na GitHub'}
+              </button>
             </div>
           </SpotlightCard>
 
