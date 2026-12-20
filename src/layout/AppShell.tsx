@@ -12,6 +12,19 @@ interface AppShellProps {
   children: React.ReactNode;
 }
 
+const ROUTE_TITLES: Partial<Record<RouteId, string>> = {
+  dashboard: 'Přehled',
+  office: 'Kancelář',
+  messages: 'Korespondence',
+  departments: 'Oddělení',
+  admin: 'Vedení / Správa',
+  account: 'Účet',
+  contract: 'Smlouva',
+  training: 'Školení',
+  benefits: 'Benefity',
+  settings: 'Nastavení'
+};
+
 export function AppShell({ activeRoute, onNavigate, children }: AppShellProps) {
   const { user, ranks } = useAuth();
   const [leftOpen, setLeftOpen] = useState(false);
@@ -19,11 +32,13 @@ export function AppShell({ activeRoute, onNavigate, children }: AppShellProps) {
 
   const rankDef = ranks.find((r) => r.id === user.rankId) ?? ranks[0];
   const adminAllowed = canAccessAdminPanel(user.rankId);
+  const centerTitle = ROUTE_TITLES[activeRoute] ?? 'Buddy Inc System';
 
   return (
     <div className="relative min-h-screen text-slate-100">
       <AmbientMesh accentColor={rankDef?.accentColor} />
       <TopBar
+        title={centerTitle}
         leftActive={leftOpen}
         rightActive={rightOpen}
         onToggleLeftMenu={() => {
