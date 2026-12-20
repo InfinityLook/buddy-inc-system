@@ -9,6 +9,7 @@ import {
   Landmark,
   Lock,
   Plus,
+  Repeat,
   RotateCcw,
   ShieldCheck,
   Trash2,
@@ -40,6 +41,7 @@ import {
   serializeSnapshotJson
 } from './financeStorage';
 import {
+  BudgetIncreaseRequest,
   canAccessFinanceModule,
   canApproveEntryAtStage,
   canApproveProjectBudget,
@@ -68,6 +70,29 @@ function formatCzk(value: number): string {
     currency: 'CZK',
     maximumFractionDigits: 0
   }).format(value);
+}
+
+function shiftDateAndPeriodByMonth(dateStr: string, months = 1): { date: string; period: string } {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+  if (!match) {
+    const fallbackPeriod = dateStr.slice(0, 7) || '2027-01';
+    return { date: `${fallbackPeriod}-01`, period: fallbackPeriod };
+  }
+  const year = Number(match[1]);
+  const monthIndex = Number(match[2]) - 1 + months;
+  const day = Number(match[3]);
+  const target = new Date(Date.UTC(year, monthIndex, 1));
+  const maxDay = new Date(
+    Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)
+  ).getUTCDate();
+  const clampedDay = Math.min(day, maxDay);
+  const nextYear = target.getUTCFullYear();
+  const nextMonth = String(target.getUTCMonth() + 1).padStart(2, '0');
+  const nextDay = String(clampedDay).padStart(2, '0');
+  return {
+    date: `${nextYear}-${nextMonth}-${nextDay}`,
+    period: `${nextYear}-${nextMonth}`
+  };
 }
 
 const STATUS_LABELS: Record<EntryStatus, { label: string; className: string }> = {
@@ -105,6 +130,7 @@ export function FinanceTool() {
   const [entryAmountNet, setEntryAmountNet] = useState('');
   const [entryVatRate, setEntryVatRate] = useState<VatRate>(21);
   const [entryAllocText, setEntryAllocText] = useState('');
+  const [entryRecurring, setEntryRecurring] = useState(false);
 
   // Nový projekt
   const [prjCode, setPrjCode] = useState('');
@@ -112,6 +138,11 @@ export function FinanceTool() {
   const [prjPeriod, setPrjPeriod] = useState('2027-Q1');
   const [prjBudget, setPrjBudget] = useState('');
   const [prjContingency, setPrjContingency] = useState('');
+
+  // Žádost o navýšení rozpočtu (per projekt)
+  const [openIncreaseProjectId, setOpenIncreaseProjectId] = useState<string | null>(null);
+  const [increaseAmount, setIncreaseAmount] = useState('');
+  const [increaseReason, setIncreaseReason] = useState('');
 
   useEffect(() => {
     saveFinanceSnapshot(snapshot);
@@ -217,6 +248,7 @@ export function FinanceTool() {
       amountNetCzk: amountNet,
       vatRate: entryVatRate,
       status: 'draft',
+      recurringTemplate: entryRecurring || undefined,
       createdBy: user.fullName,
       createdAt: now,
       updatedAt: now
@@ -237,7 +269,7 @@ export function FinanceTool() {
         'create',
         'entry',
         candidate.id,
-        `Vytvořen koncept: ${candidate.title} (${formatCzk(candidate.amountNetCzk)} bez DPH)`
+        `Vytvořen koncept${candidate.recurringTemplate ? ' (opakující se)' : ''}: ${candidate.title} (${formatCzk(candidate.amountNetCzk)} bez DPH)`
       )
     }));
 
@@ -245,6 +277,7 @@ export function FinanceTool() {
     setEntryCounterparty('');
     setEntryAmountNet('');
     setEntryAllocText('');
+    setEntryRecurring(false);
 
     if (dupes.length > 0) {
       setNotice({
@@ -256,6 +289,48 @@ export function FinanceTool() {
     } else {
       setNotice({ type: 'ok', text: 'Koncept byl uložen do účetní knihy.' });
     }
+  };
+
+  const handleRepeatNextPeriod = (entry: FinanceEntry) => {
+    setNotice(null);
+    const next = shiftDateAndPeriodByMonth(entry.date, 1);
+    const now = new Date().toISOString();
+
+    const cloned: FinanceEntry = {
+      ...entry,
+      id: `fin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      date: next.date,
+      period: next.period,
+      status: 'draft',
+      reversalOfId: undefined,
+      reversedById: undefined,
+      rejectionReason: undefined,
+      recurringTemplate: true,
+      createdBy: user.fullName,
+      createdAt: now,
+      updatedAt: now
+    };
+
+    const dupes = findDuplicateEntries(cloned, snapshot.entries);
+    setSnapshot((prev) => ({
+      ...prev,
+      entries: [cloned, ...prev.entries],
+      auditLog: pushAudit(
+        prev,
+        'create',
+        'entry',
+        cloned.id,
+        `Opakování položky do období ${next.period}: ${cloned.title} (${formatCzk(cloned.amountNetCzk)} bez DPH)`
+      )
+    }));
+
+    setNotice({
+      type: dupes.length > 0 ? 'warn' : 'ok',
+      text:
+        dupes.length > 0
+          ? `Vytvořen koncept pro ${next.period}, ale v tomto období už existuje podobná položka.`
+          : `Vytvořen nový koncept pro období ${next.period} (${cloned.title}).`
+    });
   };
 
   const handleAdvanceStatus = (entry: FinanceEntry) => {
@@ -418,6 +493,84 @@ export function FinanceTool() {
     }));
   };
 
+  const handleSubmitIncreaseRequest = (e: React.FormEvent, project: ProjectBudget) => {
+    e.preventDefault();
+    setNotice(null);
+    if (!canManageProjectBudget(role)) return;
+
+    const amount = Number(increaseAmount.replace(',', '.'));
+    if (!Number.isFinite(amount) || amount <= 0 || !increaseReason.trim()) {
+      setNotice({ type: 'err', text: 'U žádosti o navýšení vyplň kladnou částku i zdůvodnění.' });
+      return;
+    }
+
+    const req: BudgetIncreaseRequest = {
+      id: `inc-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      requestedNetCzk: amount,
+      reason: increaseReason.trim(),
+      requestedBy: user.fullName,
+      requestedAt: new Date().toISOString(),
+      status: 'pending'
+    };
+
+    setSnapshot((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === project.id ? { ...p, increaseRequests: [req, ...p.increaseRequests] } : p
+      ),
+      auditLog: pushAudit(
+        prev,
+        'request_budget_increase',
+        'project',
+        project.id,
+        `Žádost o navýšení ${project.code} o ${formatCzk(amount)} bez DPH: ${req.reason}`
+      )
+    }));
+
+    setIncreaseAmount('');
+    setIncreaseReason('');
+    setOpenIncreaseProjectId(null);
+    setNotice({ type: 'ok', text: `Žádost o navýšení rozpočtu ${project.code} odeslána vedení.` });
+  };
+
+  const handleReviewIncreaseRequest = (
+    project: ProjectBudget,
+    requestId: string,
+    decision: 'approved' | 'rejected'
+  ) => {
+    if (!canApproveProjectBudget(role)) return;
+    const now = new Date().toISOString();
+    const targetReq = project.increaseRequests.find((r) => r.id === requestId);
+    if (!targetReq) return;
+
+    setSnapshot((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) => {
+        if (p.id !== project.id) return p;
+        const nextBudget =
+          decision === 'approved' ? p.budgetNetCzk + targetReq.requestedNetCzk : p.budgetNetCzk;
+        return {
+          ...p,
+          budgetNetCzk: nextBudget,
+          increaseRequests: p.increaseRequests.map((r) =>
+            r.id === requestId
+              ? { ...r, status: decision, reviewedBy: user.fullName, reviewedAt: now }
+              : r
+          )
+        };
+      }),
+      auditLog: pushAudit(
+        prev,
+        decision === 'approved' ? 'approve_budget_increase' : 'reject',
+        'project',
+        project.id,
+        decision === 'approved'
+          ? `Schváleno navýšení ${project.code} o ${formatCzk(targetReq.requestedNetCzk)} bez DPH`
+          : `Zamítnuto navýšení ${project.code} (${formatCzk(targetReq.requestedNetCzk)})`
+      )
+    }));
+  };
+
   const handleToggleLockPeriod = (period: string) => {
     const isLocked = lockedSet.has(period);
     const action = isLocked ? 'unlock' : 'lock';
@@ -456,7 +609,13 @@ export function FinanceTool() {
       const parsed = parseSnapshotJson(text);
       setSnapshot({
         ...parsed,
-        auditLog: pushAudit(parsed, 'import_snapshot', 'snapshot', file.name, `Import snapshotu z ${file.name}`)
+        auditLog: pushAudit(
+          parsed,
+          'import_snapshot',
+          'snapshot',
+          file.name,
+          `Import snapshotu z ${file.name}`
+        )
       });
       setNotice({ type: 'ok', text: `Snapshot ${file.name} byl úspěšně načten.` });
     } catch (err) {
@@ -654,9 +813,7 @@ export function FinanceTool() {
                     <div className="mt-1 font-mono text-cyan-300">
                       {formatCzk(data.allocatedNetCzk)} bez DPH
                     </div>
-                    <div className="text-[10px] text-slate-500">
-                      Položek: {data.entriesCount}
-                    </div>
+                    <div className="text-[10px] text-slate-500">Položek: {data.entriesCount}</div>
                   </div>
                 ))
               )}
@@ -728,7 +885,9 @@ export function FinanceTool() {
                 snapshot.entries
               );
               const totalLimit = project.budgetNetCzk + project.contingencyNetCzk;
-              const pct = totalLimit > 0 ? ((committedNetCzk + reservedNetCzk) / totalLimit) * 100 : 0;
+              const pct =
+                totalLimit > 0 ? ((committedNetCzk + reservedNetCzk) / totalLimit) * 100 : 0;
+              const isIncreaseOpen = openIncreaseProjectId === project.id;
 
               return (
                 <SpotlightCard key={project.id} className="space-y-3 p-4">
@@ -777,20 +936,123 @@ export function FinanceTool() {
                     />
                   </div>
 
-                  <div className="flex items-center justify-between text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                     <span className={pct > 100 ? 'text-rose-300' : 'text-slate-400'}>
                       Využití: {pct.toFixed(1)} %
                     </span>
-                    {!project.approvedByExecutive && canApproveProjectBudget(role) && (
-                      <button
-                        type="button"
-                        onClick={() => handleApproveProject(project)}
-                        className="rounded-lg bg-emerald-500/20 px-2.5 py-1 text-emerald-200 hover:bg-emerald-500/30"
-                      >
-                        Schválit rozpočet
-                      </button>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      {canManageProjectBudget(role) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenIncreaseProjectId(isIncreaseOpen ? null : project.id);
+                            setIncreaseAmount('');
+                            setIncreaseReason('');
+                          }}
+                          className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-slate-200 hover:bg-white/10"
+                        >
+                          {isIncreaseOpen ? 'Zavřít žádost' : 'Žádost o navýšení'}
+                        </button>
+                      )}
+                      {!project.approvedByExecutive && canApproveProjectBudget(role) && (
+                        <button
+                          type="button"
+                          onClick={() => handleApproveProject(project)}
+                          className="rounded-lg bg-emerald-500/20 px-2.5 py-1 text-emerald-200 hover:bg-emerald-500/30"
+                        >
+                          Schválit rozpočet
+                        </button>
+                      )}
+                    </div>
                   </div>
+
+                  {isIncreaseOpen && (
+                    <form
+                      onSubmit={(e) => handleSubmitIncreaseRequest(e, project)}
+                      className="space-y-2 rounded-xl border border-white/10 bg-[#0A0D14]/85 p-3 text-xs"
+                    >
+                      <div className="font-medium text-cyan-200">
+                        Nová žádost o navýšení rozpočtu (bez DPH)
+                      </div>
+                      <div className="grid gap-2 sm:grid-cols-3">
+                        <input
+                          type="number"
+                          value={increaseAmount}
+                          onChange={(e) => setIncreaseAmount(e.target.value)}
+                          placeholder="Částka CZK"
+                          className="rounded-lg border border-white/10 bg-[#111520] px-2.5 py-1.5 text-white outline-none"
+                        />
+                        <input
+                          type="text"
+                          value={increaseReason}
+                          onChange={(e) => setIncreaseReason(e.target.value)}
+                          placeholder="Důvod navýšení..."
+                          className="rounded-lg border border-white/10 bg-[#111520] px-2.5 py-1.5 text-white outline-none sm:col-span-2"
+                        />
+                      </div>
+                      <div className="flex justify-end">
+                        <button
+                          type="submit"
+                          className="rounded-lg bg-cyan-500/20 px-3 py-1.5 font-medium text-cyan-200 hover:bg-cyan-500/30"
+                        >
+                          Odeslat vedení
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {project.increaseRequests.length > 0 && (
+                    <div className="space-y-1.5 border-t border-white/10 pt-2 text-[11px]">
+                      {project.increaseRequests.map((req) => (
+                        <div
+                          key={req.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#0A0D14]/70 px-2.5 py-1.5"
+                        >
+                          <div>
+                            <span className="font-mono text-cyan-200">
+                              +{formatCzk(req.requestedNetCzk)}
+                            </span>{' '}
+                            <span className="text-slate-300">{req.reason}</span>{' '}
+                            <span className="text-slate-500">({req.requestedBy})</span>
+                          </div>
+                          {req.status === 'pending' ? (
+                            canApproveProjectBudget(role) ? (
+                              <div className="flex gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleReviewIncreaseRequest(project, req.id, 'approved')
+                                  }
+                                  className="rounded bg-emerald-500/20 px-2 py-0.5 text-emerald-200 hover:bg-emerald-500/30"
+                                >
+                                  Schválit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleReviewIncreaseRequest(project, req.id, 'rejected')
+                                  }
+                                  className="rounded bg-rose-500/20 px-2 py-0.5 text-rose-200 hover:bg-rose-500/30"
+                                >
+                                  Zamítnout
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-amber-300">Čeká na vedení</span>
+                            )
+                          ) : (
+                            <span
+                              className={
+                                req.status === 'approved' ? 'text-emerald-300' : 'text-rose-300'
+                              }
+                            >
+                              {req.status === 'approved' ? 'Schváleno' : 'Zamítnuto'}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </SpotlightCard>
               );
             })}
@@ -867,7 +1129,7 @@ export function FinanceTool() {
                 className="rounded-xl border border-white/10 bg-[#0A0D14] px-3 py-2 text-xs text-white outline-none sm:col-span-2"
               />
 
-              <div className="flex gap-1.5 sm:col-span-2">
+              <div className="flex flex-wrap items-center gap-1.5 sm:col-span-2">
                 <input
                   type="number"
                   value={entryAmountNet}
@@ -884,6 +1146,15 @@ export function FinanceTool() {
                   <option value={12}>12%</option>
                   <option value={0}>0%</option>
                 </select>
+                <label className="flex cursor-pointer items-center gap-1 rounded-xl border border-white/10 bg-[#0A0D14] px-2.5 py-2 text-[11px] text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={entryRecurring}
+                    onChange={(e) => setEntryRecurring(e.target.checked)}
+                    className="accent-cyan-400"
+                  />
+                  Opakovat
+                </label>
                 <button
                   type="submit"
                   className="flex items-center gap-1 rounded-xl bg-cyan-500/20 px-3 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/30"
@@ -960,7 +1231,14 @@ export function FinanceTool() {
                           {entry.date}
                         </td>
                         <td className="py-2.5 pr-3">
-                          <div className="font-medium text-white">{entry.title}</div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-medium text-white">{entry.title}</span>
+                            {entry.recurringTemplate && (
+                              <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] text-indigo-200">
+                                opakující se
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[10px] text-slate-500">
                             {entry.category}
                             {entry.counterparty ? ` · ${entry.counterparty}` : ''}
@@ -993,11 +1271,23 @@ export function FinanceTool() {
                         </td>
                         <td className="py-2.5 text-right">
                           <div className="inline-flex items-center gap-1">
+                            {entry.recurringTemplate && (
+                              <button
+                                type="button"
+                                onClick={() => handleRepeatNextPeriod(entry)}
+                                title="Vytvořit koncept v dalším období"
+                                className="rounded-lg bg-indigo-500/20 p-1 text-indigo-200 hover:bg-indigo-500/30"
+                              >
+                                <Repeat className="h-3.5 w-3.5" />
+                              </button>
+                            )}
                             {canAdvance && (
                               <button
                                 type="button"
                                 onClick={() => handleAdvanceStatus(entry)}
-                                title={entry.status === 'draft' ? 'Odeslat ke schválení' : 'Schválit'}
+                                title={
+                                  entry.status === 'draft' ? 'Odeslat ke schválení' : 'Schválit'
+                                }
                                 className="rounded-lg bg-emerald-500/20 p-1 text-emerald-200 hover:bg-emerald-500/30"
                               >
                                 <CheckCircle2 className="h-3.5 w-3.5" />
@@ -1100,7 +1390,8 @@ export function FinanceTool() {
         <div className="space-y-4">
           <SpotlightCard className="flex flex-wrap items-center justify-between gap-3 p-4">
             <div className="text-xs text-slate-300">
-              Záloha a přenos kompletní ekonomiky firmy (kniha, projekty, audit log) jako JSON snapshot.
+              Záloha a přenos kompletní ekonomiky firmy (kniha, projekty, audit log) jako JSON
+              snapshot.
             </div>
             <div className="flex flex-wrap gap-2">
               <button
