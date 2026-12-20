@@ -1,18 +1,67 @@
 import { FinanceSnapshotV1 } from './financeTypes';
 import { serializeSnapshotJson } from './financeStorage';
+import * as githubVault from '../../../core/github/githubVault';
 
 export interface FinanceGitHubConfig {
   owner: string;
   repo: string;
   branch: string;
-  pathPrefix: string; // např. "finance-snapshots"
-  token: string;
+  pathPrefix: string; // např. "snapshots"
+  token?: string; // volitelný fallback, primárně se bere z githubVault.ts
 }
 
 export interface CommitSnapshotResult {
   path: string;
   commitSha: string | null;
   htmlUrl: string | null;
+}
+
+type VaultModule = Record<string, unknown>;
+
+function resolveTokenFromVault(fallbackToken?: string): string {
+  const vault = githubVault as unknown as VaultModule;
+
+  const candidateGetters = [
+    'getGitHubToken',
+    'loadGitHubToken',
+    'readGitHubToken',
+    'getVaultToken',
+    'getToken'
+  ];
+
+  for (const fnName of candidateGetters) {
+    const fn = vault[fnName];
+    if (typeof fn === 'function') {
+      const value = (fn as () => unknown)();
+      if (typeof value === 'string' && value.trim()) {
+        return value.trim();
+      }
+    }
+  }
+
+  const candidateVaultGetters = ['loadGithubVault', 'loadGitHubVault', 'getVaultConfig', 'readVault'];
+  for (const fnName of candidateVaultGetters) {
+    const fn = vault[fnName];
+    if (typeof fn === 'function') {
+      const record = (fn as () => unknown)();
+      if (record && typeof record === 'object') {
+        const obj = record as Record<string, unknown>;
+        const tokenVal = obj.token ?? obj.pat ?? obj.accessToken;
+        if (typeof tokenVal === 'string' && tokenVal.trim()) {
+          return tokenVal.trim();
+        }
+      }
+    }
+  }
+
+  const fallback = fallbackToken?.trim();
+  if (fallback) {
+    return fallback;
+  }
+
+  throw new Error(
+    'GitHub PAT token nebyl nalezen v githubVault.ts. Ulož token do trezoru před commitem snapshotu.'
+  );
 }
 
 function encodeBase64Utf8(text: string): string {
@@ -32,10 +81,10 @@ export async function commitFinanceSnapshotToGitHub(
   const owner = config.owner.trim();
   const repo = config.repo.trim();
   const branch = config.branch.trim() || 'main';
-  const token = config.token.trim();
+  const token = resolveTokenFromVault(config.token);
 
-  if (!owner || !repo || !token) {
-    throw new Error('Chybí owner, repo nebo GitHub PAT token.');
+  if (!owner || !repo) {
+    throw new Error('Chybí owner nebo repo pro GitHub commit.');
   }
 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
