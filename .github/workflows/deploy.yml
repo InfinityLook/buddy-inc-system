@@ -22,11 +22,32 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+          cache: npm
       - run: npm install
+      - name: Generate PWA version metadata
+        id: version_meta
+        shell: bash
+        run: |
+          mkdir -p public
+          BUILD_ID="${GITHUB_SHA}"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          cat <<EOF > public/version.json
+          {
+            "version": "${SHORT_SHA}",
+            "buildId": "${BUILD_ID}",
+            "builtAt": "${BUILT_AT}"
+          }
+          EOF
+          echo "build_id=${BUILD_ID}" >> "$GITHUB_OUTPUT"
+          cat public/version.json
+      - run: npx tsc --noEmit
       - run: npm run build
         env:
           VITE_DATA_PROVIDER: mock
           VITE_AUTH_BYPASS: "false"
+          VITE_APP_BUILD_ID: ${{ steps.version_meta.outputs.build_id }}
+          VITE_BASE_PATH: /buddy-inc-system/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
