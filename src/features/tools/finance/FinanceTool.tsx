@@ -145,11 +145,10 @@ export function FinanceTool() {
   const [increaseAmount, setIncreaseAmount] = useState('');
   const [increaseReason, setIncreaseReason] = useState('');
 
-  // GitHub commit snapshotu (token jen v paměti komponenty)
+  // GitHub commit snapshotu (token se načítá z githubVault.ts)
   const [ghOwner, setGhOwner] = useState('infinitylook');
   const [ghRepo, setGhRepo] = useState('buddy-inc-system');
   const [ghBranch, setGhBranch] = useState('finance-snapshots');
-  const [ghToken, setGhToken] = useState('');
   const [ghCommitting, setGhCommitting] = useState(false);
 
   useEffect(() => {
@@ -656,8 +655,7 @@ export function FinanceTool() {
           owner: ghOwner,
           repo: ghRepo,
           branch: ghBranch,
-          pathPrefix: 'snapshots',
-          token: ghToken
+          pathPrefix: 'snapshots'
         },
         user.fullName
       );
@@ -1485,11 +1483,11 @@ export function FinanceTool() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-semibold text-white">Přímý commit snapshotu na GitHub</div>
               <span className="text-[11px] text-slate-400">
-                Token zůstává jen v paměti (necommitne se do JSONu)
+                Token se načítá z githubVault.ts (necommitne se do JSONu)
               </span>
             </div>
 
-            <div className="grid gap-2 sm:grid-cols-4">
+            <div className="grid gap-2 sm:grid-cols-3">
               <input
                 type="text"
                 value={ghOwner}
@@ -1511,19 +1509,12 @@ export function FinanceTool() {
                 placeholder="Větev (např. finance-snapshots)"
                 className="rounded-xl border border-white/10 bg-[#0A0D14] px-3 py-1.5 text-xs text-white outline-none"
               />
-              <input
-                type="password"
-                value={ghToken}
-                onChange={(e) => setGhToken(e.target.value)}
-                placeholder="GitHub PAT (contents:write)"
-                className="rounded-xl border border-white/10 bg-[#0A0D14] px-3 py-1.5 text-xs text-white outline-none"
-              />
             </div>
 
             <div className="flex justify-end">
               <button
                 type="button"
-                disabled={ghCommitting || !canCommitFinanceSnapshot || !ghToken.trim()}
+                disabled={ghCommitting || !canCommitFinanceSnapshot}
                 onClick={handleCommitSnapshotToGitHub}
                 className="flex items-center gap-1.5 rounded-xl border border-emerald-400/30 bg-emerald-500/20 px-3.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-40"
               >
