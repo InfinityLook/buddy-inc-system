@@ -4,13 +4,13 @@ import { AuthProvider, useAuth } from '../core/auth/AuthContext';
 import { AppShell } from '../layout/AppShell';
 import { LoginScreen } from '../features/auth/LoginScreen';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
+import { OfficePage } from '../features/office/OfficePage';
 import { SettingsPage } from '../features/settings/SettingsPage';
 import { ModuleStandby } from '../design-system/components/ModuleStandby';
 
-type StandbyRouteId = Exclude<RouteId, 'login' | 'dashboard' | 'settings'>;
+type StandbyRouteId = Exclude<RouteId, 'login' | 'dashboard' | 'office' | 'settings'>;
 
 const STANDBY_META: Record<StandbyRouteId, { title: string; subtitle: string }> = {
-  office: { title: 'Kancelář', subtitle: 'Pracovní modul' },
   messages: { title: 'Korespondence', subtitle: 'Firemní zprávy a dokumenty' },
   departments: { title: 'Oddělení', subtitle: 'Struktura týmů' },
   admin: { title: 'Vedení / Správa', subtitle: 'Správa ranků a oprávnění' },
@@ -34,6 +34,8 @@ function AppContent() {
     <AppShell activeRoute={route} onNavigate={setRoute}>
       {route === 'dashboard' ? (
         <DashboardPage onOpenOffice={setRoute} />
+      ) : route === 'office' ? (
+        <OfficePage />
       ) : route === 'settings' ? (
         <SettingsPage />
       ) : (
