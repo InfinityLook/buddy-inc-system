@@ -31,7 +31,6 @@ export function addSnapshot(
   const existing = loadSnapshots(userId);
   const forFile = existing.filter((s) => s.fileKey === fileKey);
 
-  // Neukládej duplicitní snapshot, pokud je obsah totožný s posledním
   if (forFile[0] && forFile[0].content === content) {
     return existing;
   }
