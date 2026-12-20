@@ -4,9 +4,10 @@ import { AuthProvider, useAuth } from '../core/auth/AuthContext';
 import { AppShell } from '../layout/AppShell';
 import { LoginScreen } from '../features/auth/LoginScreen';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
+import { SettingsPage } from '../features/settings/SettingsPage';
 import { ModuleStandby } from '../design-system/components/ModuleStandby';
 
-type StandbyRouteId = Exclude<RouteId, 'login' | 'dashboard'>;
+type StandbyRouteId = Exclude<RouteId, 'login' | 'dashboard' | 'settings'>;
 
 const STANDBY_META: Record<StandbyRouteId, { title: string; subtitle: string }> = {
   office: { title: 'Kancelář', subtitle: 'Pracovní modul' },
@@ -16,8 +17,7 @@ const STANDBY_META: Record<StandbyRouteId, { title: string; subtitle: string }> 
   account: { title: 'Účet', subtitle: 'Osobní údaje a profil' },
   contract: { title: 'Smlouva', subtitle: 'Typ spolupráce a dokumenty' },
   training: { title: 'Školení', subtitle: 'Vzdělávání a certifikace' },
-  benefits: { title: 'Benefity', subtitle: 'Zaměstnanecké výhody' },
-  settings: { title: 'Nastavení', subtitle: 'Systémové předvolby' }
+  benefits: { title: 'Benefity', subtitle: 'Zaměstnanecké výhody' }
 };
 
 function AppContent() {
@@ -32,8 +32,10 @@ function AppContent() {
 
   return (
     <AppShell activeRoute={route} onNavigate={setRoute}>
-      {route === 'dashboard' || !standby ? (
+      {route === 'dashboard' ? (
         <DashboardPage onOpenOffice={setRoute} />
+      ) : route === 'settings' ? (
+        <SettingsPage />
       ) : (
         <ModuleStandby title={standby.title} subtitle={standby.subtitle} />
       )}
