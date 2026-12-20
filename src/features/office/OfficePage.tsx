@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { FolderKanban, Lock, MonitorPlay, Wrench } from 'lucide-react';
 import { canAccessAdminPanel } from '../../config/ranks';
