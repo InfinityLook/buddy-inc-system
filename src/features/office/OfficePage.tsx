@@ -5,6 +5,7 @@ import { canAccessAdminPanel } from '../../config/ranks';
 import { useAuth } from '../../core/auth/AuthContext';
 import { RankBadge } from '../../design-system/components/RankBadge';
 import { SpotlightCard } from '../../design-system/surfaces/SpotlightCard';
+import { ToolsPage } from '../tools/ToolsPage';
 import { getAccessibleOfficeTiles, OFFICE_TILES_4X2 } from './officeConfig';
 
 type OfficeFocus = 'screen' | 'projects' | 'tools';
@@ -78,7 +79,10 @@ export function OfficePage() {
   return (
     <div className="flex min-h-[calc(100dvh-7.5rem)] flex-col gap-4 pb-6">
       {/* Horní část hlavní plochy: interaktivní obdélníková obrazovka */}
-      <SpotlightCard glowColor={`${accent}33`} className="relative flex min-h-44 flex-col justify-between p-4 sm:min-h-56 sm:p-6">
+      <SpotlightCard
+        glowColor={`${accent}33`}
+        className="relative flex min-h-44 flex-col justify-between p-4 sm:min-h-56 sm:p-6"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-widest text-slate-400">
             <MonitorPlay className="h-4 w-4 text-cyan-300" />
@@ -92,12 +96,19 @@ export function OfficePage() {
           </div>
         </div>
 
-        <div className="my-4 rounded-xl border border-dashed border-white/15 bg-[#0A0D14]/70 p-4 text-center">
-          <p className="text-sm font-medium text-slate-200">{state.screenNote}</p>
-          <p className="mt-1 text-xs text-slate-400">
-            Aktivní slot: <strong className="text-white">{selectedTile?.label}</strong> · {selectedTile?.defaultNote}
-          </p>
-        </div>
+        {state.lastFocus === 'tools' ? (
+          <div className="my-3 rounded-xl border border-white/10 bg-[#0A0D14]/85 p-3 sm:p-4">
+            <ToolsPage />
+          </div>
+        ) : (
+          <div className="my-4 rounded-xl border border-dashed border-white/15 bg-[#0A0D14]/70 p-4 text-center">
+            <p className="text-sm font-medium text-slate-200">{state.screenNote}</p>
+            <p className="mt-1 text-xs text-slate-400">
+              Aktivní slot: <strong className="text-white">{selectedTile?.label}</strong> ·{' '}
+              {selectedTile?.defaultNote}
+            </p>
+          </div>
+        )}
 
         <div className="flex items-center justify-between text-[11px] text-slate-500">
           <span>Oddělení: {user.department}</span>
@@ -160,6 +171,7 @@ export function OfficePage() {
                 onClick={() =>
                   setState((prev) => ({
                     ...prev,
+                    lastFocus: 'screen',
                     selectedTileId: tile.id,
                     screenTitle: `${tile.label} · Obrazovka`,
                     screenNote: tile.defaultNote
