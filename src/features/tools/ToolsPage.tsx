@@ -6,6 +6,7 @@ import {
   FileText,
   FolderKanban,
   Landmark,
+  Presentation,
   RefreshCw,
   Search,
   Wrench
@@ -16,8 +17,17 @@ import { SpotlightCard } from '../../design-system/surfaces/SpotlightCard';
 import { FinanceTool } from './finance/FinanceTool';
 import { loadFinanceSnapshot, saveFinanceSnapshot } from './finance/financeStorage';
 import { canAccessFinanceModule, resolveFinanceRole } from './finance/financeTypes';
+import {
+  backupProjectorBeforePwaReload,
+  loadProjectorScene
+} from './projector/projectorStorage';
+import { ProjectorTool } from './projector/ProjectorTool';
 
-type ToolId = 'finance' | 'calc' | 'checklist' | 'notes' | 'projects';
+type ToolId = 'finance' | 'projector' | 'calc' | 'checklist' | 'notes' | 'projects';
+
+export interface ToolsPageProps {
+  onBackToOffice?: () => void;
+}
 
 interface ToolMeta {
   id: ToolId;
@@ -36,6 +46,13 @@ const TOOLS: ToolMeta[] = [
     category: 'Finance & RBAC',
     icon: Landmark,
     restricted: true
+  },
+  {
+    id: 'projector',
+    title: 'Digital Projektor',
+    subtitle: 'Interaktivní plátno od 0, rotace, zoom, split a ovládání rukama',
+    category: 'Studio & HUD',
+    icon: Presentation
   },
   {
     id: 'projects',
@@ -67,7 +84,7 @@ const TOOLS: ToolMeta[] = [
   }
 ];
 
-export function ToolsPage() {
+export function ToolsPage({ onBackToOffice }: ToolsPageProps) {
   const { user } = useAuth();
   const financeRole = resolveFinanceRole(user.rankId, user.department);
   const canSeeFinance = canAccessFinanceModule(financeRole);
@@ -93,18 +110,27 @@ export function ToolsPage() {
       } catch {
         // Pokud modul ještě nebyl inicializován, nenecháme reload spadnout
       }
+      try {
+        backupProjectorBeforePwaReload(loadProjectorScene());
+      } catch {
+        // ignoruj chybu při záloze projektoru
+      }
     }
   });
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setActiveTool(null);
+        if (activeTool) {
+          setActiveTool(null);
+        } else {
+          onBackToOffice?.();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [activeTool, onBackToOffice]);
 
   const visibleTools = TOOLS.filter((tool) => {
     if (tool.restricted && !canSeeFinance) return false;
@@ -223,6 +249,7 @@ export function ToolsPage() {
 
       {/* Aktivní modul */}
       {activeTool === 'finance' && <FinanceTool />}
+      {activeTool === 'projector' && <ProjectorTool />}
 
       {activeTool === 'calc' && (
         <SpotlightCard className="space-y-4 p-4">
