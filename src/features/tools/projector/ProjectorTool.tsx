@@ -9,6 +9,7 @@ import {
   Layers,
   Pencil,
   Presentation,
+  Redo2,
   RotateCw,
   Scissors,
   Shapes,
@@ -90,9 +91,19 @@ export function ProjectorTool() {
     setHistory((h) => {
       if (h.length === 0) return h;
       const previous = h[h.length - 1];
-      setFuture((f) => [scene, ...f]);
+      setFuture((f) => [scene, ...f.slice(0, 29)]);
       setScene(previous);
       return h.slice(0, -1);
+    });
+  };
+
+  const handleRedo = () => {
+    setFuture((f) => {
+      if (f.length === 0) return f;
+      const next = f[0];
+      setHistory((h) => [...h.slice(-29), scene]);
+      setScene(next);
+      return f.slice(1);
     });
   };
 
@@ -245,6 +256,15 @@ export function ProjectorTool() {
             title="Undo"
           >
             <Undo2 className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={handleRedo}
+            disabled={future.length === 0}
+            className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-slate-200 hover:bg-white/10 disabled:opacity-35"
+            title="Redo"
+          >
+            <Redo2 className="h-4 w-4" />
           </button>
           <button
             type="button"
