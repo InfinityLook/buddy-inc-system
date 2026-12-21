@@ -9,31 +9,94 @@ import {
   SlidersHorizontal,
   Unlock
 } from 'lucide-react';
+import {
+  buildHandOverlayData,
+  HandFrameState,
+  HandOverlayRing
+} from './handGestures';
 import { HandCalibration, HandGestureId } from './projectorTypes';
 
 interface ProjectorCameraHudProps {
   calibration: HandCalibration;
   activeGesture: HandGestureId;
   gesturesLocked: boolean;
+  handFrame?: HandFrameState | null;
   onToggleLock: () => void;
   onChangeCalibration: (next: HandCalibration) => void;
   onTriggerGestureTest: (gesture: HandGestureId) => void;
+}
+
+function drawRing(
+  ctx: CanvasRenderingContext2D,
+  ring: HandOverlayRing,
+  width: number,
+  height: number,
+  mirror: boolean
+) {
+  const rawX = mirror ? 1 - ring.x : ring.x;
+  const cx = rawX * width;
+  const cy = ring.y * height;
+  const radius = Math.max(4, ring.radius * Math.min(width, height));
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+
+  if (ring.part === 'wrist') {
+    ctx.lineWidth = ring.highlighted ? 2.5 : 2;
+    ctx.strokeStyle = ring.highlighted ? '#fbbf24' : '#67e8f9';
+    ctx.stroke();
+  } else if (ring.part === 'palm') {
+    ctx.fillStyle = ring.highlighted
+      ? 'rgba(34, 211, 238, 0.16)'
+      : 'rgba(148, 163, 184, 0.08)';
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = ring.highlighted ? '#22d3ee' : 'rgba(148, 163, 184, 0.55)';
+    ctx.stroke();
+    ctx.setLineDash([]);
+  } else {
+    ctx.fillStyle = ring.highlighted
+      ? 'rgba(251, 191, 36, 0.35)'
+      : ring.part === 'finger_primary'
+        ? 'rgba(34, 211, 238, 0.25)'
+        : 'rgba(192, 132, 252, 0.22)';
+    ctx.fill();
+    ctx.lineWidth = 1.25;
+    ctx.strokeStyle = ring.highlighted
+      ? '#fde047'
+      : ring.part === 'finger_primary'
+        ? '#a5f3fc'
+        : '#e9d5ff';
+    ctx.stroke();
+  }
+
+  if (ring.part === 'wrist' || ring.part === 'finger_primary') {
+    ctx.font = '600 8px monospace';
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(ring.label, cx + radius + 3, cy - 2);
+  }
+  ctx.restore();
 }
 
 export function ProjectorCameraHud({
   calibration,
   activeGesture,
   gesturesLocked,
+  handFrame = null,
   onToggleLock,
   onChangeCalibration,
   onTriggerGestureTest
 }: ProjectorCameraHudProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
   const [cameraEnabled, setCameraEnabled] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [showFingerRings, setShowFingerRings] = useState(true);
   const [calibrating, setCalibrating] = useState(false);
   const [collapsed, setCollapsed] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 640 : false
@@ -74,6 +137,82 @@ export function ProjectorCameraHud({
   };
 
   useEffect(() => () => stopCamera(), []);
+
+  // Vykreslení overlay kroužků (zápěstí, ruka/dlaň, prsty) nad náhledem kamery
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const rect = canvas.getBoundingClientRect();
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const width = Math.max(1, Math.round(rect.width));
+    const height = Math.max(1, Math.round(rect.height));
+
+    if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
+      canvas.width = width * dpr;
+      canvas.height = height * dpr;
+    }
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    if (!cameraEnabled && !handFrame?.detected) return;
+
+    const effectiveFrame: HandFrameState =
+      handFrame && handFrame.detected
+        ? handFrame
+        : {
+            detected: true,
+            wristAngleDeg: calibration.neutralWristAngleDeg,
+            pinchDistance: 0.12,
+            palmCenter: { x: 0.5, y: 0.52 },
+            spread: 0.24,
+            fingersExtended: 4
+          };
+
+    const overlay = buildHandOverlayData(effectiveFrame, activeGesture, {
+      showFingers: showFingerRings
+    });
+
+    if (overlay.palmRing) {
+      drawRing(ctx, overlay.palmRing, width, height, calibration.mirrorVideo);
+    }
+
+    if (overlay.wristRing) {
+      drawRing(ctx, overlay.wristRing, width, height, calibration.mirrorVideo);
+    }
+
+    if (overlay.wristVector) {
+      const mirror = calibration.mirrorVideo;
+      const fromX = (mirror ? 1 - overlay.wristVector.from.x : overlay.wristVector.from.x) * width;
+      const fromY = overlay.wristVector.from.y * height;
+      const toX = (mirror ? 1 - overlay.wristVector.to.x : overlay.wristVector.to.x) * width;
+      const toY = overlay.wristVector.to.y * height;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(fromX, fromY);
+      ctx.lineTo(toX, toY);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle =
+        activeGesture === 'wrist_rotate' ? '#fbbf24' : 'rgba(103, 232, 249, 0.85)';
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const ring of overlay.fingerRings) {
+      drawRing(ctx, ring, width, height, calibration.mirrorVideo);
+    }
+  }, [
+    cameraEnabled,
+    handFrame,
+    activeGesture,
+    calibration.mirrorVideo,
+    calibration.neutralWristAngleDeg,
+    showFingerRings
+  ]);
 
   const handleCalibrateNeutral = () => {
     setCalibrating(true);
@@ -187,6 +326,13 @@ export function ProjectorCameraHud({
           }`}
         />
 
+        <canvas
+          ref={canvasRef}
+          className={`pointer-events-none absolute inset-0 h-full w-full ${
+            cameraEnabled || handFrame?.detected ? 'block' : 'hidden'
+          }`}
+        />
+
         {!cameraEnabled && (
           <div className="flex h-full flex-col items-center justify-center px-1.5 text-center text-[9px] text-slate-400 sm:text-[10px]">
             <span>Kamera vypnuta</span>
@@ -202,7 +348,7 @@ export function ProjectorCameraHud({
 
       {showSettings && (
         <div className="mt-1.5 space-y-1.5 rounded-xl border border-white/10 bg-black/45 p-2 text-[10px] text-slate-300">
-          <div className="flex items-center justify-between gap-1">
+          <div className="flex flex-wrap items-center justify-between gap-1">
             <button
               type="button"
               onClick={handleCalibrateNeutral}
@@ -220,6 +366,14 @@ export function ProjectorCameraHud({
                 }
               />
               Zrcadlo
+            </label>
+            <label className="flex items-center gap-1">
+              <input
+                type="checkbox"
+                checked={showFingerRings}
+                onChange={(e) => setShowFingerRings(e.target.checked)}
+              />
+              Prsty
             </label>
           </div>
           <label className="block">
