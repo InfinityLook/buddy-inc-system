@@ -1,6 +1,5 @@
 import { FinanceSnapshotV1 } from './financeTypes';
 import { serializeSnapshotJson } from './financeStorage';
-import * as githubVault from '../../../core/github/githubVault';
 
 export interface FinanceGitHubConfig {
   owner: string;
@@ -16,40 +15,74 @@ export interface CommitSnapshotResult {
   htmlUrl: string | null;
 }
 
-type VaultModule = Record<string, unknown>;
+interface GitHubVaultModule {
+  getGitHubToken?: () => unknown;
+  loadGitHubToken?: () => unknown;
+  readGitHubToken?: () => unknown;
+  getVaultToken?: () => unknown;
+  getToken?: () => unknown;
+  loadGithubVault?: () => unknown;
+  loadGitHubVault?: () => unknown;
+  getVaultConfig?: () => unknown;
+  readVault?: () => unknown;
+}
 
-function resolveTokenFromVault(fallbackToken?: string): string {
-  const vault = githubVault as unknown as VaultModule;
+async function loadVaultModule(): Promise<GitHubVaultModule | null> {
+  const vaultPath = '../../../core/github/githubVault';
+  try {
+    const mod = (await import(/* @vite-ignore */ vaultPath)) as GitHubVaultModule;
+    return mod ?? null;
+  } catch {
+    return null;
+  }
+}
 
-  const candidateGetters = [
-    'getGitHubToken',
-    'loadGitHubToken',
-    'readGitHubToken',
-    'getVaultToken',
-    'getToken'
-  ];
-
-  for (const fnName of candidateGetters) {
-    const fn = vault[fnName];
-    if (typeof fn === 'function') {
-      const value = (fn as () => unknown)();
-      if (typeof value === 'string' && value.trim()) {
-        return value.trim();
-      }
+function extractTokenFromRecord(record: unknown): string | null {
+  if (typeof record === 'string' && record.trim()) {
+    return record.trim();
+  }
+  if (record && typeof record === 'object') {
+    const obj = record as Record<string, unknown>;
+    const tokenVal = obj.token ?? obj.pat ?? obj.accessToken;
+    if (typeof tokenVal === 'string' && tokenVal.trim()) {
+      return tokenVal.trim();
     }
   }
+  return null;
+}
 
-  const candidateVaultGetters = ['loadGithubVault', 'loadGitHubVault', 'getVaultConfig', 'readVault'];
-  for (const fnName of candidateVaultGetters) {
-    const fn = vault[fnName];
-    if (typeof fn === 'function') {
-      const record = (fn as () => unknown)();
-      if (record && typeof record === 'object') {
-        const obj = record as Record<string, unknown>;
-        const tokenVal = obj.token ?? obj.pat ?? obj.accessToken;
-        if (typeof tokenVal === 'string' && tokenVal.trim()) {
-          return tokenVal.trim();
-        }
+async function resolveTokenFromVault(fallbackToken?: string): Promise<string> {
+  const vault = await loadVaultModule();
+
+  if (vault) {
+    const candidateGetters: Array<keyof GitHubVaultModule> = [
+      'getGitHubToken',
+      'loadGitHubToken',
+      'readGitHubToken',
+      'getVaultToken',
+      'getToken'
+    ];
+
+    for (const fnName of candidateGetters) {
+      const fn = vault[fnName];
+      if (typeof fn === 'function') {
+        const token = extractTokenFromRecord(fn());
+        if (token) return token;
+      }
+    }
+
+    const candidateVaultGetters: Array<keyof GitHubVaultModule> = [
+      'loadGithubVault',
+      'loadGitHubVault',
+      'getVaultConfig',
+      'readVault'
+    ];
+
+    for (const fnName of candidateVaultGetters) {
+      const fn = vault[fnName];
+      if (typeof fn === 'function') {
+        const token = extractTokenFromRecord(fn());
+        if (token) return token;
       }
     }
   }
@@ -81,7 +114,7 @@ export async function commitFinanceSnapshotToGitHub(
   const owner = config.owner.trim();
   const repo = config.repo.trim();
   const branch = config.branch.trim() || 'main';
-  const token = resolveTokenFromVault(config.token);
+  const token = await resolveTokenFromVault(config.token);
 
   if (!owner || !repo) {
     throw new Error('Chybí owner nebo repo pro GitHub commit.');
