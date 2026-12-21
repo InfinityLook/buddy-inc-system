@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   Columns2,
@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { SpotlightCard } from '../../../design-system/surfaces/SpotlightCard';
 import { ProjectorCameraHud } from './ProjectorCameraHud';
+import { evaluateHandGesture, HandFrameState } from './handGestures';
 import { loadProjectorScene, saveProjectorScene } from './projectorStorage';
 import {
   HandGestureId,
@@ -57,6 +58,12 @@ export function ProjectorTool() {
   const [activeGesture, setActiveGesture] = useState<HandGestureId>('idle');
   const [brushColor, setBrushColor] = useState('#22d3ee');
 
+  const sceneRef = useRef<ProjectorSceneV1>(scene);
+  sceneRef.current = scene;
+
+  const prevHandFrameRef = useRef<HandFrameState | null>(null);
+  const gestureSnapshotRef = useRef<ProjectorSceneV1 | null>(null);
+
   const dragRef = useRef<{
     itemId: string | null;
     startX: number;
@@ -78,14 +85,14 @@ export function ProjectorTool() {
     saveProjectorScene(scene);
   }, [scene]);
 
-  const commitScene = (updater: (prev: ProjectorSceneV1) => ProjectorSceneV1) => {
+  const commitScene = useCallback((updater: (prev: ProjectorSceneV1) => ProjectorSceneV1) => {
     setScene((prev) => {
       const next = updater(prev);
       setHistory((h) => [...h.slice(-29), prev]);
       setFuture([]);
       return next;
     });
-  };
+  }, []);
 
   const handleUndo = () => {
     setHistory((h) => {
@@ -201,6 +208,122 @@ export function ProjectorTool() {
       handleUndo();
     }
   };
+
+  const flushGestureHistoryIfChanged = useCallback(() => {
+    const snapshot = gestureSnapshotRef.current;
+    gestureSnapshotRef.current = null;
+    if (!snapshot) return;
+
+    const current = sceneRef.current;
+    if (JSON.stringify(snapshot) !== JSON.stringify(current)) {
+      setHistory((h) => [...h.slice(-29), snapshot]);
+      setFuture([]);
+    }
+  }, []);
+
+  const handleHandFrame = useCallback(
+    (frame: HandFrameState | null) => {
+      const currentScene = sceneRef.current;
+
+      if (!frame || !frame.detected) {
+        prevHandFrameRef.current = null;
+        flushGestureHistoryIfChanged();
+        setActiveGesture('idle');
+        return;
+      }
+
+      const cmd = evaluateHandGesture(
+        prevHandFrameRef.current,
+        frame,
+        currentScene.calibration,
+        gesturesLocked
+      );
+      prevHandFrameRef.current = frame;
+
+      if (gesturesLocked || cmd.gesture === 'idle' || cmd.gesture === 'fist_lock') {
+        flushGestureHistoryIfChanged();
+        setActiveGesture(cmd.gesture);
+        return;
+      }
+
+      if (!gestureSnapshotRef.current) {
+        gestureSnapshotRef.current = currentScene;
+      }
+
+      setActiveGesture(cmd.gesture);
+
+      if (cmd.gesture === 'open_palm_pan' || cmd.gesture === 'pinch_drag') {
+        setScene((prev) => {
+          const activePage = prev.activePage;
+          const activeView = prev.cameraView[activePage];
+          const safeScale = Math.max(0.4, activeView.scale);
+
+          if (selectedId) {
+            return {
+              ...prev,
+              items: prev.items.map((it) =>
+                it.id === selectedId
+                  ? {
+                      ...it,
+                      x: it.x + cmd.deltaPanX / safeScale,
+                      y: it.y + cmd.deltaPanY / safeScale,
+                      scale: Math.min(
+                        2.4,
+                        Math.max(0.4, Number((it.scale * cmd.deltaScale).toFixed(2)))
+                      )
+                    }
+                  : it
+              )
+            };
+          }
+
+          return {
+            ...prev,
+            cameraView: {
+              ...prev.cameraView,
+              [activePage]: {
+                ...activeView,
+                panX: activeView.panX + cmd.deltaPanX,
+                panY: activeView.panY + cmd.deltaPanY,
+                scale: Math.min(
+                  2.4,
+                  Math.max(0.4, Number((activeView.scale * cmd.deltaScale).toFixed(2)))
+                )
+              }
+            }
+          };
+        });
+      } else if (cmd.gesture === 'wrist_rotate') {
+        setScene((prev) => {
+          const activePage = prev.activePage;
+          const activeView = prev.cameraView[activePage];
+
+          if (selectedId) {
+            return {
+              ...prev,
+              items: prev.items.map((it) =>
+                it.id === selectedId
+                  ? { ...it, rotationDeg: (it.rotationDeg + cmd.deltaRotationDeg) % 360 }
+                  : it
+              )
+            };
+          }
+
+          return {
+            ...prev,
+            cameraView: {
+              ...prev.cameraView,
+              [activePage]: {
+                ...activeView,
+                rotationDeg: (activeView.rotationDeg + cmd.deltaRotationDeg) % 360
+              }
+            }
+          };
+        });
+      }
+    },
+    [flushGestureHistoryIfChanged, gesturesLocked, selectedId]
+  );
 
   const handleExportJson = () => {
     const blob = new Blob([JSON.stringify(scene, null, 2)], { type: 'application/json' });
@@ -747,6 +870,7 @@ export function ProjectorTool() {
             calibration={scene.calibration}
             activeGesture={activeGesture}
             gesturesLocked={gesturesLocked}
+            onHandFrame={handleHandFrame}
             onToggleLock={() => setGesturesLocked((l) => !l)}
             onChangeCalibration={(next) => setScene((prev) => ({ ...prev, calibration: next }))}
             onTriggerGestureTest={handleGestureCommand}
