@@ -10,7 +10,7 @@ import {
   SlidersHorizontal,
   Unlock
 } from 'lucide-react';
-import type { HandFrameState } from './handGestures';
+import type { HandFrameState, HandLandmark2D } from './handGestures';
 import { createProjectorHandLandmarker, landmarksToHandFrame } from './handTracker';
 import { HandCalibration, HandGestureId } from './projectorTypes';
 
@@ -24,6 +24,30 @@ interface ProjectorCameraHudProps {
   onTriggerGestureTest: (gesture: HandGestureId) => void;
 }
 
+// MediaPipe spoje pro vykreslení kostry ruky (indexy 0-20)
+const HAND_CONNECTIONS: Array<[number, number]> = [
+  // Palec
+  [0, 1], [1, 2], [2, 3], [3, 4],
+  // Ukazováček
+  [0, 5], [5, 6], [6, 7], [7, 8],
+  // Prostředníček
+  [9, 10], [10, 11], [11, 12],
+  // Prsteníček
+  [13, 14], [14, 15], [15, 16],
+  // Malíček
+  [0, 17], [17, 18], [18, 19], [19, 20],
+  // Základní klouby dlaně
+  [5, 9], [9, 13], [13, 17]
+];
+
+const FINGER_LABELS: Array<{ index: number; label: string }> = [
+  { index: 4, label: 'T' },
+  { index: 8, label: 'I' },
+  { index: 12, label: 'M' },
+  { index: 16, label: 'R' },
+  { index: 20, label: 'P' }
+];
+
 export function ProjectorCameraHud({
   calibration,
   activeGesture,
@@ -34,20 +58,24 @@ export function ProjectorCameraHud({
   onTriggerGestureTest
 }: ProjectorCameraHudProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const landmarkerRef = useRef<HandLandmarker | null>(null);
   const rafRef = useRef<number | null>(null);
   const lastVideoTimeRef = useRef<number>(-1);
-  const onHandFrameRef = useRef(onHandFrame);
-  onHandFrameRef.current = onHandFrame;
 
   const [cameraEnabled, setCameraEnabled] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [showFingersOverlay, setShowFingersOverlay] = useState(true);
   const [calibrating, setCalibrating] = useState(false);
   const [collapsed, setCollapsed] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 640 : false
   );
+  const [currentFrame, setCurrentFrame] = useState<HandFrameState | null>(null);
+
+  const onHandFrameRef = useRef(onHandFrame);
+  onHandFrameRef.current = onHandFrame;
 
   const stopCamera = () => {
     if (rafRef.current !== null) {
@@ -59,7 +87,13 @@ export function ProjectorCameraHud({
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
     setCameraEnabled(false);
+    setCurrentFrame(null);
     onHandFrameRef.current?.(null);
+
+    // Vyčistit plátno
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (ctx && canvas) ctx.clearRect(0, 0, canvas.width, canvas.height);
   };
 
   const startCamera = async () => {
@@ -100,6 +134,7 @@ export function ProjectorCameraHud({
           landmarkerRef.current = await createProjectorHandLandmarker();
         }
       } catch {
+        if (!cancelled) setCameraError('Model detekce ruky selhal.');
         return;
       }
 
@@ -114,9 +149,13 @@ export function ProjectorCameraHud({
             lastVideoTimeRef.current = video.currentTime;
             const result = landmarker.detectForVideo(video, nowMs);
             const firstHand = result.landmarks?.[0];
+
             if (firstHand && firstHand.length >= 21) {
-              onHandFrameRef.current?.(landmarksToHandFrame(firstHand));
+              const frame = landmarksToHandFrame(firstHand);
+              setCurrentFrame(frame);
+              onHandFrameRef.current?.(frame);
             } else {
+              setCurrentFrame(null);
               onHandFrameRef.current?.(null);
             }
           }
@@ -138,6 +177,143 @@ export function ProjectorCameraHud({
       }
     };
   }, [cameraEnabled]);
+
+  // Vykreslování Sci-Fi HUD overlay na <canvas>
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const rect = canvas.getBoundingClientRect();
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const w = Math.max(1, Math.round(rect.width));
+    const h = Math.max(1, Math.round(rect.height));
+
+    if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+    }
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    if (!cameraEnabled || !currentFrame?.detected || !currentFrame.landmarks) return;
+
+    const landmarks = currentFrame.landmarks;
+    const mirror = calibration.mirrorVideo;
+
+    const mapX = (pt: HandLandmark2D) => (mirror ? 1 - pt.x : pt.x) * w;
+    const mapY = (pt: HandLandmark2D) => pt.y * h;
+
+    // 1. Vykreslení spojnic (kostra ruky)
+    ctx.save();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = gesturesLocked
+      ? 'rgba(244, 63, 94, 0.35)' // tluměná růžovočervená při zámku
+      : activeGesture !== 'idle'
+        ? 'rgba(34, 211, 238, 0.75)' // jasná cyan při gestu
+        : 'rgba(56, 189, 248, 0.45)'; // klidná nebeská modř
+
+    for (const [fromIdx, toIdx] of HAND_CONNECTIONS) {
+      const p1 = landmarks[fromIdx];
+      const p2 = landmarks[toIdx];
+      ctx.beginPath();
+      ctx.moveTo(mapX(p1), mapY(p1));
+      ctx.lineTo(mapX(p2), mapY(p2));
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 2. Aura dlaně (kurzor)
+    const palm = currentFrame.palmCenter;
+    const px = mapX(palm);
+    const py = mapY(palm);
+    const auraRadius = Math.max(14, currentFrame.spread * 55);
+
+    ctx.save();
+    const gradient = ctx.createRadialGradient(px, py, 2, px, py, auraRadius);
+    if (gesturesLocked) {
+      gradient.addColorStop(0, 'rgba(244, 63, 94, 0.5)');
+      gradient.addColorStop(1, 'rgba(244, 63, 94, 0)');
+    } else if (activeGesture === 'open_palm_pan') {
+      gradient.addColorStop(0, 'rgba(34, 211, 238, 0.6)');
+      gradient.addColorStop(0.5, 'rgba(34, 211, 238, 0.25)');
+      gradient.addColorStop(1, 'rgba(34, 211, 238, 0)');
+    } else {
+      gradient.addColorStop(0, 'rgba(56, 189, 248, 0.25)');
+      gradient.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    }
+    ctx.fillStyle = gradient;
+    ctx.beginPath();
+    ctx.arc(px, py, auraRadius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Zaměřovací kroužek dlaně
+    ctx.beginPath();
+    ctx.arc(px, py, 5, 0, Math.PI * 2);
+    ctx.fillStyle = gesturesLocked ? '#fb7185' : '#22d3ee';
+    ctx.fill();
+    ctx.restore();
+
+    // 3. Kroužek zápěstí + vektor rotace
+    const wrist = landmarks[0];
+    const wx = mapX(wrist);
+    const wy = mapY(wrist);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(wx, wy, 12, 0, Math.PI * 2);
+    ctx.lineWidth = activeGesture === 'wrist_rotate' ? 2 : 1;
+    ctx.strokeStyle = activeGesture === 'wrist_rotate' ? '#fbbf24' : 'rgba(34, 211, 238, 0.6)';
+    ctx.stroke();
+
+    // Vektor orientace zápěstí
+    const angleRad = ((currentFrame.wristAngleDeg - 90) * Math.PI) / 180;
+    const vx = wx + Math.cos(angleRad) * 16 * (mirror ? -1 : 1);
+    const vy = wy + Math.sin(angleRad) * 16;
+    ctx.beginPath();
+    ctx.moveTo(wx, wy);
+    ctx.lineTo(vx, vy);
+    ctx.strokeStyle = activeGesture === 'wrist_rotate' ? '#fde047' : '#67e8f9';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+
+    // 4. Špičky prstů (T, I, M, R, P)
+    if (showFingersOverlay) {
+      ctx.save();
+      for (const { index, label } of FINGER_LABELS) {
+        const pt = landmarks[index];
+        const fx = mapX(pt);
+        const fy = mapY(pt);
+        const isPrimary = label === 'T' || label === 'I';
+        const isPinching = isPrimary && activeGesture === 'pinch_drag';
+
+        ctx.beginPath();
+        ctx.arc(fx, fy, isPinching ? 4.5 : 3, 0, Math.PI * 2);
+        ctx.fillStyle = isPinching ? '#fbbf24' : isPrimary ? '#22d3ee' : '#94a3b8';
+        ctx.fill();
+
+        ctx.font = 'bold 7.5px monospace';
+        ctx.fillStyle = isPinching ? '#fde047' : '#f8fafc';
+        ctx.fillText(label, fx + 5, fy - 1);
+      }
+
+      // Spojnice při gestu pinch (palec + ukazováček)
+      if (activeGesture === 'pinch_drag') {
+        const t = landmarks[4];
+        const i = landmarks[8];
+        ctx.beginPath();
+        ctx.moveTo(mapX(t), mapY(t));
+        ctx.lineTo(mapX(i), mapY(i));
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 1.75;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }, [cameraEnabled, currentFrame, activeGesture, gesturesLocked, calibration.mirrorVideo, showFingersOverlay]);
 
   useEffect(
     () => () => {
@@ -260,6 +436,11 @@ export function ProjectorCameraHud({
           }`}
         />
 
+        <canvas
+          ref={canvasRef}
+          className="pointer-events-none absolute inset-0 h-full w-full"
+        />
+
         {!cameraEnabled && (
           <div className="flex h-full flex-col items-center justify-center px-1.5 text-center text-[9px] text-slate-400 sm:text-[10px]">
             <span>Kamera vypnuta</span>
@@ -293,6 +474,14 @@ export function ProjectorCameraHud({
                 }
               />
               Zrcadlo
+            </label>
+            <label className="flex items-center gap-1">
+              <input
+                type="checkbox"
+                checked={showFingersOverlay}
+                onChange={(e) => setShowFingersOverlay(e.target.checked)}
+              />
+              Prsty
             </label>
           </div>
           <label className="block">
