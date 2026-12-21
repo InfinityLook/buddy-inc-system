@@ -12,14 +12,26 @@ const MODEL_URL =
 
 export async function createProjectorHandLandmarker(): Promise<HandLandmarker> {
   const vision = await FilesetResolver.forVisionTasks(WASM_CDN);
-  return HandLandmarker.createFromOptions(vision, {
-    baseOptions: {
-      modelAssetPath: MODEL_URL,
-      delegate: 'GPU'
-    },
-    runningMode: 'VIDEO',
-    numHands: 1
-  });
+
+  try {
+    return await HandLandmarker.createFromOptions(vision, {
+      baseOptions: {
+        modelAssetPath: MODEL_URL,
+        delegate: 'GPU'
+      },
+      runningMode: 'VIDEO',
+      numHands: 1
+    });
+  } catch {
+    return HandLandmarker.createFromOptions(vision, {
+      baseOptions: {
+        modelAssetPath: MODEL_URL,
+        delegate: 'CPU'
+      },
+      runningMode: 'VIDEO',
+      numHands: 1
+    });
+  }
 }
 
 function dist2D(a: HandLandmark2D, b: HandLandmark2D): number {
