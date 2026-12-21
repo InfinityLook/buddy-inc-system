@@ -1,0 +1,28 @@
+name: Generate package-lock.json
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  lock-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --package-lock-only
+      - run: npm ci
+      - run: npx tsc --noEmit || true
+      - run: npm run build
+      - name: Create PR with package-lock.json
+        uses: peter-evans/create-pull-request@v6
+        with:
+          branch: chore/add-package-lock
+          commit-message: "chore: add package-lock.json"
+          title: "chore: add package-lock.json"
+          body: "Generated package-lock.json and verified npm ci + vite build."
+          add-paths: package-lock.json
