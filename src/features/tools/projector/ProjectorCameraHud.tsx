@@ -46,6 +46,7 @@ const FINGER_LABELS: Array<{ index: number; label: string }> = [
   { index: 12, label: 'M' },
   { index: 16, label: 'R' },
   { index: 20, label: 'P' }
+
 ];
 
 export function ProjectorCameraHud({
